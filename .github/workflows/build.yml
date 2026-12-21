@@ -6,6 +6,11 @@ name: build
 on:
   push:
     branches: [dev, main]
+# One build per branch at a time: two quick merges to main can't both pass the "tag is free" check
+# before either pushes (the second would overwrite the first).
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
 permissions:
   contents: read
   packages: write
@@ -34,10 +39,13 @@ jobs:
       - name: Refuse to overwrite a release
         if: github.ref_name == 'main'
         run: |
-          if docker manifest inspect "$IMAGE:${{ steps.tag.outputs.tag }}" >/dev/null 2>&1; then
-            echo "::error::VERSION ${{ steps.tag.outputs.tag }} already published — bump VERSION"
+          # Fails closed: only an explicit "manifest unknown" from the registry counts as free.
+          scripts/release-tag-free.sh "$IMAGE:${{ steps.tag.outputs.tag }}" || {
+            rc=$?
+            [ $rc -eq 1 ] && echo "::error::VERSION ${{ steps.tag.outputs.tag }} already published — bump VERSION"
+            [ $rc -eq 2 ] && echo "::error::could not check the registry for ${{ steps.tag.outputs.tag }}; refusing to publish"
             exit 1
-          fi
+          }
       - uses: docker/setup-buildx-action@v3
       - id: meta
         uses: docker/metadata-action@v5
